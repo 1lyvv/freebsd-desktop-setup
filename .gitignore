@@ -8,3 +8,8 @@ htmlcov/
 venv/
 dist/
 build/
+.tox/
+.idea/
+.vscode/
+*.log
+.DS_Store
