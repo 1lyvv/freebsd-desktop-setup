@@ -1,85 +1,118 @@
-# FreeBSD X11 Setup Script
+# freebsd-setup
 
-A small Python script that automates the basic setup of an X11 desktop environment on FreeBSD.
+Provision a FreeBSD desktop environment from the command line: install Xorg
+and a window manager, wire up the right guest additions for the hypervisor you
+are running under, enable audio and clipboard support, and generate the user's
+`~/.xinitrc`.
+
+The tool is **idempotent** and **read-before-write**: it discovers the current
+state, builds a minimal plan of changes, asks for confirmation, and validates
+the result afterwards.
+
+## Commands
+
+Run it from a checkout, or install it (`pip install .`) and use
+`freebsd-setup`:
+
+```
+python3 main.py                    # interactive: detect -> plan -> apply -> validate
+python3 main.py detect             # read-only system snapshot
+python3 main.py plan -u ilyass -w i3
+python3 main.py apply -u ilyass -w i3 --dry-run
+python3 main.py apply -u ilyass -w i3 -y
+python3 main.py doctor             # validation checks (read-only)
+python3 main.py status             # summary of the current desktop state
+```
+
+`apply` requires root unless `--dry-run` is given.
+
+### Options
+
+| Flag | Meaning |
+| --- | --- |
+| `-u, --user USER` | account to configure |
+| `-w, --wm {twm,i3,bspwm,dwm}` | window manager |
+| `--audio {yes,no}` | enable the kernel sound driver |
+| `--clipboard {yes,no}` | install clipboard support (`xclip`) |
+| `-y, --yes` | skip the confirmation prompt |
+| `--dry-run` | show steps without changing anything |
+| `-v, --verbose` | debug output |
 
 ## What it does
 
-The script:
+* Detects the hypervisor via `kern.vm_guest` (with SMBIOS and device-node
+  fallbacks) and picks the matching guest additions.
+* Installs `xorg`, `xinit`, `xterm`, `xrandr`, `dbus` and the chosen window
+  manager with its dependencies.
+* Enables `dbus` (and the backend's services).
+* Adds the selected user to the `video` group (or `wheel` when the group is
+  missing).
+* Enables audio with `snd_driver_load="YES"` in `/boot/loader.conf` — not
+  `rc.conf`, where it has no effect.
+* Writes `~/.xinitrc` (backing up an existing one to
+  `~/.xinitrc.freebsd-setup.bak`), optional `xrandr -s` line, and the WM's
+  config files.
+* Validates everything afterwards with `[OK]/[WARN]/[FAIL]` checks.
 
-* Lets you choose a user from `/home`
-* Updates and upgrades FreeBSD packages
-* Installs Xorg
-* Installs VirtualBox Guest Additions
-* Enables the VirtualBox guest services
-* Enables the audio driver
-* Adds the selected user to the `video` group
-* Installs `xclip`
-* Creates a `.xinitrc` with:
+### Supported window managers
 
-  * `VBoxClient-all`
-  * `xterm`
-  * `twm`
+| WM | Packages | Config |
+| --- | --- | --- |
+| `twm` | `twm` | none |
+| `i3` | `i3`, `i3status`, `dmenu` | `~/.config/i3/config` |
+| `bspwm` | `bspwm`, `sxhkd`, `dmenu` | `~/.config/bspwm/bspwmrc`, `~/.config/sxhkd/sxhkdrc` |
+| `dwm` | `dwm` | none (built from source; customise `config.h`) |
 
-After the setup, you can start X with:
+### Hypervisor backends
 
-```bash
-startx
-```
+| Detected | Packages / services | Notes |
+| --- | --- | --- |
+| QEMU/KVM | none | default VESA driver is sufficient |
+| VirtualBox | `virtualbox-ose-additions`; `vboxguest`, `vboxservice` | `VBoxClient-all &` prelude |
+| VMware | `xf86-video-vmware`, `xf86-input-vmmouse`, `open-vm-tools` | experimental driver |
+| bhyve / bare metal / other | none | no guest additions |
 
 ## Requirements
 
-* FreeBSD
-* Python 3
-* Root privileges
-* A user account in `/home`
-* Internet connection
-* VirtualBox (if you want the VirtualBox Guest Additions)
+* FreeBSD (tested against FreeBSD 15.x)
+* Python 3.9+
+* Root privileges for `apply`
 
-The script uses FreeBSD tools such as:
+Unit tests run anywhere (no FreeBSD needed) with a mocked command runner:
 
-* `pkg`
-* `sysrc`
-* `pw`
-* `chown`
-
-## Usage
-
-Run the script as root:
-
-```bash
-python3 main.py
+```
+pip install -e ".[dev]"
+python -m pytest
 ```
 
-Choose the user when prompted, then let the script complete the setup.
+## Layout
 
-Afterwards, log in as the selected user and run:
-
-```bash
-startx
 ```
-
-## Notes
-
-This script is mainly intended for a **FreeBSD VM running in VirtualBox**.
-
-The default window manager is `twm`. To use another window manager, install it and change:
-
-```text
-exec twm
+main.py                  bootstrap entry point (runs from a checkout)
+src/freebsd_setup/
+  cli.py                 argument parsing and command flow
+  discovery.py           read-only system inspection
+  virtual_detect.py      hypervisor detection
+  window_managers.py     WM and backend registry
+  planner.py             current+desired state -> idempotent plan
+  executor.py            plan execution (root, dry-run safe)
+  validator.py           [OK]/[WARN]/[FAIL] checks
+  config.py              interactive/flag-driven configuration
+  runner.py              safe command layer (no shell=True)
+  models.py              typed system state
+  errors.py, logging.py  error and output helpers
+tests/                   unit tests with a fake command runner
 ```
-
-in `.xinitrc`.
 
 ## Warning
 
-The script modifies system configuration, installs packages, changes group membership, and creates the user's `.xinitrc`.
-
-Review the script before running it on a real system.
+The tool installs packages, changes group membership and rewrites
+`~/.xinitrc`. Always review the plan with `plan` before running `apply`, and
+use `--dry-run` first.
 
 ## Credits
 
-This project was inspired by the FreeBSD VirtualBox setup guide by **Notiee**:
-
-[FreeBSD VirtualBox setup guide](https://gist.github.com/Notiee/b5a9cfd90ddceba1d89e1cb662fd4fce)
-
-I automated some of the setup steps from the guide using Python.
+Original idea inspired by the FreeBSD VirtualBox setup guide by **Notiee**
+([gist](https://gist.github.com/Notiee/b5a9cfd90ddceba1d89e1cb662fd4fce)).
+This is a from-scratch reimplementation with hypervisor detection, multiple
+window managers, idempotent planning and post-apply validation.

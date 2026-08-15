@@ -1,78 +1,21 @@
-import os
-import subprocess
-from pathlib import Path
+"""Bootstrap entry point so the tool runs straight from a checkout:
 
+    python3 main.py [detect|plan|apply|doctor|status] [options]
 
-def run(command):
-    print(f"\n$ {' '.join(command)}")
-    subprocess.run(command, check=True)
-
-
-# Find users in /home
-home = Path("/home")
-users = [p.name for p in home.iterdir() if p.is_dir()]
-
-print("Users:")
-
-for number, user in enumerate(users, start=1):
-    print(f"{number}. {user}")
-
-usernum = int(input("Enter the number of user: "))
-
-if usernum < 1 or usernum > len(users):
-    raise SystemExit("Invalid user number.")
-
-username = users[usernum - 1]
-user_home = home / username
-
-print(f"\nSelected user: {username}")
-print(f"Home: {user_home}")
-
-
-# Update / upgrade
-run(["pkg", "-y", "update"])
-run(["pkg", "-y", "upgrade"])
-
-
-# VirtualBox Guest Additions
-run(["pkg", "install", "-y", "virtualbox-ose-additions"])
-
-run(["sysrc", 'vboxguest_enable="YES"'])
-run(["sysrc", 'vboxservice_enable="YES"'])
-
-
-# Audio
-run(["sysrc", 'snd_driver_load="YES"'])
-
-
-# Add user to video group
-run(["pw", "groupmod", "video", "-m", username])
-
-
-# Xorg
-run(["pkg", "install", "-y", "xorg"])
-
-
-# Create .xinitrc
-xinitrc = user_home / ".xinitrc"
-
-xinitrc.write_text(
-    """VBoxClient-all &
-xterm -geometry 80x30+100+100 &
-exec twm
+Builds ``sys.path`` to include the bundled ``src/`` layout, then hands off
+to the real CLI. Installed via pip (``freebsd-setup``) this module is not
+used; ``freebsd_setup.cli:main`` is the entry point.
 """
+
+import os
+import sys
+
+sys.path.insert(
+    0,
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"),
 )
 
-# Make sure the file belongs to the selected user
-run(["chown", f"{username}:wheel", str(xinitrc)])
+from freebsd_setup.cli import main  # noqa: E402
 
-
-# xclip
-run(["pkg", "install", "-y", "xclip"])
-
-
-print("\nSetup finished!")
-print("Run: startx")
-print("To change the window manager, replace 'exec twm' with the window manager you want.")
-
-
+if __name__ == "__main__":
+    raise SystemExit(main())
